@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Playwright generated output
+reports/
+playwright-report/
+test-results/
+.bdd-generated/
+
+# Allure generated output
+allure-results/
+allure-report/
+
+# Environment files
+.env
+.env.local
+*.env
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# Claude Code local settings
+.claude/
+
+# NOTE: snapshots/ is intentionally NOT ignored — baselines must be committed
+

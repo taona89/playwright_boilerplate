@@ -1,0 +1,24 @@
+{
+  "name": "playwright-bdd-pom-boilerplate",
+  "version": "1.0.0",
+  "description": "Playwright boilerplate with POM and BDD using playwright-bdd",
+  "scripts": {
+    "test": "playwright test",
+    "test:bdd": "bddgen && playwright test --config=playwright.bdd.config.js",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "test:debug": "playwright test --debug",
+    "test:visual": "playwright test --project=visual-chromium",
+    "test:visual:update": "playwright test --project=visual-chromium --update-snapshots",
+    "report": "playwright show-report",
+    "report:allure": "allure generate allure-results --clean -o allure-report && allure open allure-report",
+    "bddgen": "bddgen",
+    "codegen": "playwright codegen"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.44.0",
+    "allure-commandline": "^2.38.1",
+    "allure-playwright": "^3.7.1",
+    "playwright-bdd": "^7.3.0"
+  }
+}
