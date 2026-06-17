@@ -2,78 +2,100 @@
 // ---------------------------------------------------------------------------
 // Standard Playwright spec — no BDD, uses POM via custom fixtures.
 //
-// Run:  npm test
+// Run all:     npm test
+// Smoke only:  npm run test:smoke
 // ---------------------------------------------------------------------------
 
 import { test, expect } from '../fixtures/index.js';
+import { users, messages } from '../utils/testData.js';
 
-// ── Shared test data ────────────────────────────────────────────────────────
-const VALID_USER     = { username: 'tomsmith', password: 'SuperSecretPassword!' };
-const INVALID_USER   = { username: 'wronguser', password: 'wrongpass' };
-const EMPTY_USER     = { username: '', password: '' };
-
-// ── Test suite ──────────────────────────────────────────────────────────────
 test.describe('Login Page', () => {
 
-  // Navigate to login before every test in this describe block
   test.beforeEach(async ({ loginPage }) => {
     await loginPage.open();
   });
 
   // ── Happy path ─────────────────────────────────────────────────────────────
 
-  test('should log in successfully with valid credentials', async ({ loginPage, securePage }) => {
-    await loginPage.login(VALID_USER.username, VALID_USER.password);
+  test('logs in successfully with valid credentials', { tag: ['@smoke', '@regression'] }, async ({ loginPage, securePage }) => {
+    await test.step('submit valid credentials', async () => {
+      await loginPage.login(users.valid.username, users.valid.password);
+    });
 
-    // Assert we reached the secure area
-    await securePage.isLoaded();
-    expect(await securePage.getHeading()).toContain('Secure Area');
+    await test.step('verify the secure area loaded', async () => {
+      await securePage.isLoaded();
+      expect(await securePage.getHeading()).toContain('Secure Area');
+    });
   });
 
-  test('should show success flash message after login', async ({ loginPage }) => {
-    await loginPage.login(VALID_USER.username, VALID_USER.password);
+  test('shows a success flash message after login', { tag: ['@smoke', '@regression'] }, async ({ loginPage }) => {
+    await test.step('login with valid credentials', async () => {
+      await loginPage.login(users.valid.username, users.valid.password);
+    });
 
-    const flash = await loginPage.getFlashMessage();
-    expect(flash).toContain('You logged into a secure area!');
+    await test.step('verify success message', async () => {
+      const flash = await loginPage.getFlashMessage();
+      expect(flash).toContain(messages.loginSuccess);
+    });
   });
 
-  test('should be able to log out after logging in', async ({ loginPage, securePage }) => {
-    await loginPage.login(VALID_USER.username, VALID_USER.password);
-    await securePage.isLoaded();
-    await securePage.logout();
+  test('can log out after logging in', { tag: ['@regression'] }, async ({ loginPage, securePage }) => {
+    await test.step('login', async () => {
+      await loginPage.login(users.valid.username, users.valid.password);
+      await securePage.isLoaded();
+    });
 
-    // After logout the login form should be back
-    await loginPage.isLoaded();
-    expect(await loginPage.isVisible('#username')).toBe(true);
+    await test.step('logout', async () => {
+      await securePage.logout();
+    });
+
+    await test.step('verify return to login form', async () => {
+      await loginPage.isLoaded();
+      expect(await loginPage.isVisible('#username')).toBe(true);
+    });
   });
 
   // ── Sad paths ──────────────────────────────────────────────────────────────
 
-  test('should show error message with invalid credentials', async ({ loginPage }) => {
-    await loginPage.login(INVALID_USER.username, INVALID_USER.password);
+  test('shows error message with invalid credentials', { tag: ['@regression'] }, async ({ loginPage }) => {
+    await test.step('submit invalid credentials', async () => {
+      await loginPage.login(users.invalid.username, users.invalid.password);
+    });
 
-    expect(await loginPage.isLoginFailed()).toBe(true);
-    const flash = await loginPage.getFlashMessage();
-    expect(flash).toContain('Your username is invalid!');
+    await test.step('verify error state', async () => {
+      expect(await loginPage.isLoginFailed()).toBe(true);
+      const flash = await loginPage.getFlashMessage();
+      expect(flash).toContain(messages.loginFailure);
+    });
   });
 
-  test('should show error message with empty credentials', async ({ loginPage }) => {
-    await loginPage.login(EMPTY_USER.username, EMPTY_USER.password);
+  test('shows error message with empty credentials', { tag: ['@regression'] }, async ({ loginPage }) => {
+    await test.step('submit empty credentials', async () => {
+      await loginPage.login(users.empty.username, users.empty.password);
+    });
 
-    expect(await loginPage.isLoginFailed()).toBe(true);
+    await test.step('verify error state', async () => {
+      expect(await loginPage.isLoginFailed()).toBe(true);
+    });
   });
 
-  test('should not navigate to secure area on failed login', async ({ loginPage }) => {
-    await loginPage.login(INVALID_USER.username, INVALID_USER.password);
+  test('does not navigate to secure area on failed login', { tag: ['@regression'] }, async ({ loginPage }) => {
+    await test.step('attempt login with invalid credentials', async () => {
+      await loginPage.login(users.invalid.username, users.invalid.password);
+    });
 
-    expect(loginPage.page.url()).not.toContain('/secure');
-    expect(await loginPage.isLoggedIn()).toBe(false);
+    await test.step('verify URL and session state', async () => {
+      expect(loginPage.page.url()).not.toContain('/secure');
+      expect(await loginPage.isLoggedIn()).toBe(false);
+    });
   });
 
   // ── UI state ───────────────────────────────────────────────────────────────
 
-  test('should display username and password fields on load', async ({ loginPage }) => {
-    expect(await loginPage.isVisible('#username')).toBe(true);
-    expect(await loginPage.isVisible('#password')).toBe(true);
+  test('displays username and password fields on load', { tag: ['@smoke'] }, async ({ loginPage }) => {
+    await test.step('verify form fields are visible', async () => {
+      expect(await loginPage.isVisible('#username')).toBe(true);
+      expect(await loginPage.isVisible('#password')).toBe(true);
+    });
   });
 });

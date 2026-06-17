@@ -5,15 +5,21 @@
 // ---------------------------------------------------------------------------
 
 import { defineConfig, devices } from '@playwright/test';
+import os from 'os';
 
 export default defineConfig({
   // ── Where Playwright looks for tests ──────────────────────────────────────
   testDir: './tests',
 
+  // ── Global setup — runs once before all tests ─────────────────────────────
+  // Logs in and saves auth state to playwright/.auth/user.json so the
+  // "authenticated" project can skip the login flow in every test.
+  globalSetup: './tests/global-setup.js',
+
   // ── Parallelism ───────────────────────────────────────────────────────────
-  // Run files in parallel; disable inside each file so POM state is stable.
   fullyParallel: true,
-  workers: process.env.CI ? 2 : undefined,
+  // On CI, use half the available CPUs (min 2) so workers scale with the runner.
+  workers: process.env.CI ? Math.max(2, Math.floor(os.cpus().length / 2)) : undefined,
 
   // ── Retry strategy ────────────────────────────────────────────────────────
   retries: process.env.CI ? 2 : 0,
@@ -23,16 +29,12 @@ export default defineConfig({
   expect: {
     timeout: 5_000,
     toHaveScreenshot: {
-      // Allow up to 100 pixels to differ (handles minor anti-aliasing variance)
       maxDiffPixels: 100,
-      // Freeze CSS animations / transitions before capturing
       animations: 'disabled',
     },
   },
 
   // ── Snapshot storage ──────────────────────────────────────────────────────
-  // All baselines live in one predictable top-level directory.
-  // Sub-dirs are created per test file automatically.
   snapshotDir: 'snapshots',
 
   // ── Fail-fast on CI ───────────────────────────────────────────────────────
@@ -40,7 +42,7 @@ export default defineConfig({
 
   // ── Reporters ─────────────────────────────────────────────────────────────
   reporter: [
-    ['list'],                              // console output
+    ['list'],
     ['html', { outputFolder: 'reports/html', open: 'never' }],
     ['json', { outputFile: 'reports/results.json' }],
     ['allure-playwright', { outputFolder: 'allure-results', detail: true, suiteTitle: true }],
@@ -48,51 +50,77 @@ export default defineConfig({
 
   // ── Shared settings for every test ────────────────────────────────────────
   use: {
-    // Base URL — override with BASE_URL env var or update here
     baseURL: process.env.BASE_URL || 'https://the-internet.herokuapp.com',
-
-    // Always collect traces on retry so you have evidence for failures
-    trace: 'on-first-retry',
-
-    // Screenshot on failure
+    trace:      'on-first-retry',
     screenshot: 'only-on-failure',
-
-    // Video on retry
-    video: 'on-first-retry',
-
-    // Headless by default; set HEADLESS=false to watch locally
-    headless: process.env.HEADLESS !== 'false',
+    video:      'on-first-retry',
+    headless:   process.env.HEADLESS !== 'false',
   },
 
-  // ── Browser matrix ────────────────────────────────────────────────────────
+  // ── Browser / project matrix ──────────────────────────────────────────────
   projects: [
-    // ── Functional projects (skip visual tests) ──────────────────────────
+
+    // ── Functional projects (unauthenticated) ────────────────────────────
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: '**/visual/**',
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
     },
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
-      testIgnore: '**/visual/**',
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
-      testIgnore: '**/visual/**',
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
     },
     {
       name: 'mobile-chrome',
       use: { ...devices['Pixel 5'] },
-      testIgnore: '**/visual/**',
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
     },
 
-    // ── Visual regression (Chromium only — baselines are OS+browser specific)
+    // ── Authenticated project ────────────────────────────────────────────
+    // Reuses the auth state saved by global-setup.js — no login flow needed.
+    {
+      name: 'authenticated',
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: 'playwright/.auth/user.json',
+      },
+      testMatch: '**/authenticated/**/*.spec.js',
+    },
+
+    // ── Accessibility project ────────────────────────────────────────────
+    // Runs axe-core scans on Chromium (axe requires a real browser engine).
+    {
+      name: 'a11y-chromium',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: '**/a11y/**/*.spec.js',
+    },
+
+    // ── Visual regression ────────────────────────────────────────────────
+    // Chromium only — baselines are OS + browser specific.
     {
       name: 'visual-chromium',
       use: { ...devices['Desktop Chrome'] },
       testMatch: '**/visual/**/*.spec.js',
+    },
+
+    // ── API tests ────────────────────────────────────────────────────────
+    // Browserless — uses Playwright's request context only.
+    {
+      name: 'api',
+      use: {
+        baseURL: process.env.API_BASE_URL || 'https://reqres.in',
+        extraHTTPHeaders: {
+          Accept: 'application/json',
+        },
+      },
+      testMatch: '**/api/**/*.spec.js',
+      timeout: 10_000,
     },
   ],
 

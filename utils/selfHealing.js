@@ -1,11 +1,17 @@
 // utils/selfHealing.js
 // ---------------------------------------------------------------------------
-// SelfHealer — on test failure:
+// SelfHealer — on test failure (when SELF_HEALING_ENABLED=true):
 //   1. Screenshots the page
 //   2. Captures a stripped DOM snapshot
 //   3. Analyses every significant element and ranks XPath candidates
 //   4. Identifies which elements the failed selector was targeting
-//   5. Picks the best XPath from the hierarchy and rewrites the POM source file
+//   5. Writes a detailed report to reports/self-healing/<timestamp>-<name>/
+//   6. If a match is found, auto-rewrites the broken selector in POM source
+//
+// ENABLING:
+//   Add SELF_HEALING_ENABLED=true to your .env file.
+//   The fixture in fixtures/index.js checks this before calling heal().
+//   By default (unset or false) the healer is never invoked.
 //
 // Output per failure — reports/self-healing/<timestamp>-<test-name>/
 //   report.json            ← summary + auto-fix result
@@ -32,7 +38,6 @@ export const XPATH_HIERARCHY = [
   { priority: 11, strategy: 'structural',   type: 'structural'                      },
 ];
 
-// Directories scanned when looking for the failed selector to replace.
 const SOURCE_DIRS = ['pages', 'features/steps'];
 const OUTPUT_DIR  = 'reports/self-healing';
 
@@ -56,13 +61,17 @@ export class SelfHealer {
 
     await this.#page.screenshot({ path: join(dir, 'screenshot.png'), fullPage: true });
 
-    const domSnapshot               = await this.#strippedDom();
+    const domSnapshot                = await this.#strippedDom();
     const { allCandidates, matched } = await this.#analyse(failedLocator);
 
-    // ── Auto-fix ────────────────────────────────────────────────────────────
     const autoFix = failedLocator && matched.length
       ? await this.#applyFix(failedLocator, matched)
-      : { applied: false, reason: failedLocator ? 'no DOM elements matched the failed selector' : 'could not extract selector from error' };
+      : {
+          applied: false,
+          reason: failedLocator
+            ? 'no DOM elements matched the failed selector'
+            : 'could not extract selector from error message',
+        };
 
     const report = {
       timestamp:          new Date().toISOString(),
@@ -78,7 +87,9 @@ export class SelfHealer {
     writeFileSync(join(dir, 'xpath-candidates.json'), JSON.stringify(allCandidates, null, 2), 'utf-8');
     writeFileSync(join(dir, 'dom-snapshot.html'),     domSnapshot,                            'utf-8');
 
-    const status = autoFix.applied ? `auto-fixed → ${autoFix.pickedXpath}` : `no fix applied (${autoFix.reason})`;
+    const status = autoFix.applied
+      ? `auto-fixed → ${autoFix.pickedXpath}`
+      : `no fix applied (${autoFix.reason})`;
     console.warn(`\n[SelfHealing] "${testName}" — ${status}\n  report: ${dir}\n`);
     return dir;
   }
@@ -94,7 +105,6 @@ export class SelfHealer {
       .trim();
   }
 
-  // Single evaluate call — returns all candidates + elements matched by failedLocator.
   async #analyse(failedLocator) {
     return this.#page.evaluate(({ hierarchy, failedLocator }) => {
 
@@ -163,7 +173,6 @@ export class SelfHealer {
         };
       }
 
-      // All significant elements
       const QUERY = 'input,button,a,select,textarea,h1,h2,h3,h4,h5,h6,label,[data-testid],[aria-label],[role],[id]';
       const seen  = new Set();
       const allCandidates = [];
@@ -174,7 +183,6 @@ export class SelfHealer {
         if (c.xpaths.length) allCandidates.push(c);
       }
 
-      // Elements that the failing selector was actually targeting
       let matched = [];
       if (failedLocator) {
         try {
@@ -191,12 +199,13 @@ export class SelfHealer {
   // ── Private: auto-fix ──────────────────────────────────────────────────────
 
   async #applyFix(failedLocator, matched) {
-    // Pick the candidate whose best XPath has the lowest priority number.
     const best = matched.reduce((a, b) =>
       (a.xpaths[0]?.priority ?? 99) <= (b.xpaths[0]?.priority ?? 99) ? a : b
     );
 
-    if (!best.bestXpath) return { applied: false, reason: 'no valid XPath could be generated for the matched element' };
+    if (!best.bestXpath) {
+      return { applied: false, reason: 'no valid XPath could be generated for the matched element' };
+    }
 
     const updatedFiles = this.#rewriteSelector(failedLocator, best.bestXpath);
 
@@ -209,7 +218,6 @@ export class SelfHealer {
     };
   }
 
-  // Scans SOURCE_DIRS for JS files containing the failed selector and replaces it.
   #rewriteSelector(oldSelector, newXpath) {
     const updated = [];
 
@@ -219,8 +227,7 @@ export class SelfHealer {
       try { files = this.#jsFiles(dir); } catch { continue; }
 
       for (const file of files) {
-        const original = readFileSync(file, 'utf-8');
-        // Replace both single- and double-quoted occurrences.
+        const original  = readFileSync(file, 'utf-8');
         const rewritten = original
           .replaceAll(`'${oldSelector}'`, `'${newXpath}'`)
           .replaceAll(`"${oldSelector}"`, `"${newXpath}"`);

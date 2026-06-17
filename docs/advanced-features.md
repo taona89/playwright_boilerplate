@@ -2,6 +2,9 @@
 
 ## 1. Visual / Screenshot Comparison Testing
 ## 2. Performance Testing via Chrome DevTools Protocol (CDP)
+## 3. Network Mocking and Request Interception
+## 4. Auth Storage State (Authenticated Sessions)
+## 5. Accessibility Testing with axe-core
 
 ---
 
@@ -568,3 +571,421 @@ await page.goto('/login');
 ```js
 await client.send('Emulation.setCPUThrottlingRate', { rate: 4 });  // 4× slowdown
 ```
+
+---
+
+## 3. Network Mocking and Request Interception
+
+### What it is
+
+`page.route()` intercepts any HTTP request the browser makes and lets you:
+- **Observe** it without changing anything (`route.continue()`)
+- **Abort** it to simulate outages (`route.abort()`)
+- **Fulfill** it with a fabricated response (`route.fulfill()`)
+- **Modify** a real response before the browser sees it (`route.fetch()` then `route.fulfill()`)
+
+No proxy, no third-party service needed — it runs inside Playwright's browser context.
+
+---
+
+### API surface
+
+```js
+// Match by glob
+await page.route('**/api/users', handler);
+
+// Match by regex
+await page.route(/\/api\/v\d+\//, handler);
+
+// Remove a specific route when done
+await page.unroute('**/api/users', handler);
+
+// Remove ALL routes
+await page.unrouteAll();
+```
+
+---
+
+### Pattern 1: Observe requests
+
+```js
+const requests = [];
+
+await page.route('**/*', async route => {
+  requests.push({
+    method: route.request().method(),
+    url:    route.request().url(),
+  });
+  await route.continue();
+});
+
+await page.goto('/dashboard');
+console.warn('Captured:', requests.length, 'requests');
+```
+
+---
+
+### Pattern 2: Block resource types (speed up tests)
+
+```js
+await page.route(/\.(png|jpg|jpeg|gif|svg|ico|webp|woff2?)(\?.*)?$/, route =>
+  route.abort()
+);
+```
+
+Tests that don't need images run significantly faster. Combine with blocking analytics:
+
+```js
+await page.route('**/(google-analytics|hotjar|segment).**', route => route.abort());
+```
+
+---
+
+### Pattern 3: Simulate network failure
+
+```js
+// Abort only POST requests to a specific endpoint
+await page.route('**/api/checkout', async route => {
+  if (route.request().method() === 'POST') {
+    return route.abort('failed');   // triggers net::ERR_FAILED in the browser
+  }
+  await route.continue();
+});
+
+// Test that your UI shows a meaningful error message
+await checkout.clickPay();
+await expect(page.locator('.error-banner')).toBeVisible();
+```
+
+---
+
+### Pattern 4: Return a mocked response
+
+```js
+await page.route('**/api/v1/user/me', route =>
+  route.fulfill({
+    status:      200,
+    contentType: 'application/json',
+    body:        JSON.stringify({ id: 1, name: 'Test User', role: 'admin' }),
+  })
+);
+
+// Now navigate — the app will receive the mocked data
+await page.goto('/profile');
+await expect(page.locator('.username')).toHaveText('Test User');
+```
+
+---
+
+### Pattern 5: Modify a real response
+
+```js
+await page.route('**/feature-flags', async route => {
+  const response = await route.fetch();
+  const flags    = await response.json();
+
+  // Force a feature on for this test
+  flags.newCheckoutFlow = true;
+
+  await route.fulfill({
+    response,
+    body: JSON.stringify(flags),
+    contentType: 'application/json',
+  });
+});
+```
+
+---
+
+### Pattern 6: Capture request payloads
+
+```js
+let formData;
+
+await page.route('**/login', async route => {
+  formData = route.request().postData();
+  await route.continue();
+});
+
+await loginPage.login('tomsmith', 'SuperSecretPassword!');
+expect(formData).toContain('username=tomsmith');
+```
+
+---
+
+### When NOT to use page.route()
+
+- **Auth flows**: use `storageState` (see section 4) instead of mocking the login endpoint — it's faster and more realistic
+- **Data seeding**: hit the real API in `globalSetup` rather than mocking it in every test
+- **Third-party iframes**: `page.route()` only intercepts requests from the top-level frame by default; use `page.context().route()` for all frames
+
+---
+
+## 4. Auth Storage State (Authenticated Sessions)
+
+### The problem
+
+Every test that verifies post-login functionality must first log in. With 50 tests, that is 50 identical login round-trips — adding minutes to the suite and noise to logs.
+
+### The solution
+
+`globalSetup` logs in once and saves the browser's storage state (cookies + localStorage) to a file. Each test that needs an authenticated context loads that file instead of repeating the login.
+
+---
+
+### Step 1 — globalSetup
+
+```js
+// tests/global-setup.js
+import { chromium } from '@playwright/test';
+import { mkdirSync } from 'fs';
+
+export default async function globalSetup() {
+  mkdirSync('playwright/.auth', { recursive: true });
+
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    baseURL: process.env.BASE_URL || 'https://example.com',
+  });
+  const page = await context.newPage();
+
+  await page.goto('/login');
+  await page.fill('#username', process.env.TEST_USERNAME);
+  await page.fill('#password', process.env.TEST_PASSWORD);
+  await page.click('button[type="submit"]');
+  await page.waitForLoadState('networkidle');
+
+  // Save cookies + localStorage
+  await context.storageState({ path: 'playwright/.auth/user.json' });
+  await browser.close();
+}
+```
+
+---
+
+### Step 2 — reference in playwright.config.js
+
+```js
+export default defineConfig({
+  globalSetup: './tests/global-setup.js',
+
+  projects: [
+    // Unauthenticated project (standard tests)
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'] },
+      testIgnore: '**/authenticated/**',
+    },
+
+    // Authenticated project — session is pre-loaded
+    {
+      name: 'authenticated',
+      use: {
+        ...devices['Desktop Chrome'],
+        storageState: 'playwright/.auth/user.json',
+      },
+      testMatch: '**/authenticated/**/*.spec.js',
+    },
+  ],
+});
+```
+
+---
+
+### Step 3 — write tests under tests/authenticated/
+
+```js
+// tests/authenticated/dashboard.spec.js
+import { test, expect } from '../../fixtures/index.js';
+
+test('dashboard loads without logging in', async ({ page }) => {
+  await page.goto('/dashboard');   // ← no redirect to /login
+  await expect(page.locator('h1')).toHaveText('Dashboard');
+});
+```
+
+---
+
+### Multiple user roles
+
+If you need several roles (admin, viewer, guest), create one setup per role:
+
+```js
+// tests/global-setup.js
+export default async function globalSetup() {
+  await saveAuthState('/login', 'admin@example.com',  'adminPass',  'playwright/.auth/admin.json');
+  await saveAuthState('/login', 'viewer@example.com', 'viewerPass', 'playwright/.auth/viewer.json');
+}
+```
+
+Then define two authenticated projects, each with a different `storageState`.
+
+---
+
+### What is and isn't saved
+
+| Saved | Not saved |
+|-------|-----------|
+| Cookies (session, remember-me) | IndexedDB |
+| localStorage | In-memory JS state |
+| sessionStorage | Service worker cache |
+
+For apps using JWT in localStorage, `storageState` works perfectly. For apps using HttpOnly cookies, it also works — the cookies are serialised as JSON.
+
+---
+
+### Gitignore
+
+`playwright/.auth/` must be gitignored — it contains live session tokens:
+
+```
+playwright/.auth/
+```
+
+The file is re-created by `globalSetup` on every CI run.
+
+---
+
+## 5. Accessibility Testing with axe-core
+
+### What it is
+
+`@axe-core/playwright` integrates the [axe-core](https://www.deque.com/axe/) accessibility engine into Playwright tests. It analyses the live, rendered DOM and reports violations against WCAG 2.0 / 2.1 / 2.2 and other standards.
+
+No headless-specific workarounds needed — axe-core runs inside the real browser.
+
+---
+
+### Installation
+
+```bash
+npm install --save-dev @axe-core/playwright
+```
+
+---
+
+### Basic usage
+
+```js
+import AxeBuilder from '@axe-core/playwright';
+
+test('page has no accessibility violations', async ({ page }) => {
+  await page.goto('/login');
+
+  const results = await new AxeBuilder({ page }).analyze();
+
+  expect(results.violations).toHaveLength(0);
+});
+```
+
+---
+
+### Filtering by impact
+
+axe-core assigns an `impact` to each violation: `critical`, `serious`, `moderate`, `minor`.
+
+In practice, teams block on `critical` and `serious` and track `moderate` as tech debt:
+
+```js
+const results = await new AxeBuilder({ page }).analyze();
+
+const blockers = results.violations.filter(
+  v => v.impact === 'critical' || v.impact === 'serious'
+);
+
+if (blockers.length > 0) {
+  const report = blockers
+    .map(v => `[${v.impact}] ${v.id}: ${v.description}`)
+    .join('\n');
+  throw new Error(report);
+}
+```
+
+---
+
+### Targeting specific WCAG levels
+
+```js
+const results = await new AxeBuilder({ page })
+  .withTags(['wcag2a', 'wcag2aa'])           // WCAG 2.0 A + AA
+  .analyze();
+
+const results2 = await new AxeBuilder({ page })
+  .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])  // + WCAG 2.1 AA
+  .analyze();
+```
+
+Common tag values: `wcag2a`, `wcag2aa`, `wcag2aaa`, `wcag21a`, `wcag21aa`, `wcag22aa`, `best-practice`.
+
+---
+
+### Scoping to a component
+
+Exclude third-party widgets (chat bubbles, embeds) that you can't fix:
+
+```js
+const results = await new AxeBuilder({ page })
+  .include('#main-content')       // only scan your content
+  .exclude('#third-party-widget') // exclude known noise
+  .analyze();
+```
+
+---
+
+### Disabling specific rules
+
+When a known violation is filed and tracked, suppress it with context:
+
+```js
+const results = await new AxeBuilder({ page })
+  .disableRules(['color-contrast'])  // ticket #1234 — fix planned for next sprint
+  .analyze();
+```
+
+---
+
+### Inspecting violations
+
+```js
+const results = await new AxeBuilder({ page }).analyze();
+
+for (const violation of results.violations) {
+  console.warn(`[${violation.impact}] ${violation.id}`);
+  console.warn(`  Rule: ${violation.description}`);
+  console.warn(`  Help: ${violation.helpUrl}`);
+  for (const node of violation.nodes) {
+    console.warn(`  Target: ${node.target}`);
+    console.warn(`  HTML:   ${node.html}`);
+  }
+}
+```
+
+---
+
+### Recommended project structure
+
+```
+tests/
+  a11y/
+    login.a11y.spec.js       ← scan login + error state + keyboard nav
+    checkout.a11y.spec.js    ← scan checkout funnel
+    dashboard.a11y.spec.js   ← scan authenticated views
+```
+
+Run them in a dedicated project to keep them out of the main functional suite:
+
+```js
+{
+  name: 'a11y-chromium',
+  use: { ...devices['Desktop Chrome'] },
+  testMatch: '**/a11y/**/*.spec.js',
+}
+```
+
+---
+
+### Limitations
+
+- axe-core cannot catch all accessibility issues — manual testing with screen readers (NVDA, VoiceOver) and keyboard-only navigation is still required
+- Some rules require a real viewport; avoid running in `{ headless: true }` with extremely small viewport sizes
+- Dynamic content (modals, toasts, infinite scroll) needs to be in the DOM at scan time — trigger the interaction before calling `.analyze()`

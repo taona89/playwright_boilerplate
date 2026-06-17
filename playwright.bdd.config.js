@@ -18,6 +18,11 @@ const testDir = defineBddConfig({
 
   // playwright-bdd will write auto-generated spec files here
   outputDir: '.bdd-generated',
+
+  // When multiple step files share the same fixtures/index.js test instance,
+  // playwright-bdd needs this hint to generate correct imports.
+  importTestFrom: 'fixtures/index.js',
+  disableWarnings: { importTestFrom: true },
 });
 
 export default defineConfig({
