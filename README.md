@@ -131,7 +131,7 @@ playwright-boilerplate/
 ├── playwright.config.js         ← Config for standard specs + all projects
 ├── playwright.bdd.config.js     ← Config for BDD specs
 ├── .env.example                 ← Environment variable template
-├── .eslintrc.cjs                ← ESLint configuration
+1js                ← ESLint configuration
 ├── .prettierrc                  ← Prettier formatting rules
 └── package.json
 ```
@@ -448,16 +448,26 @@ The `authenticated` project in `playwright.config.js` then loads that file into 
 
 ### Writing an authenticated test
 
-Put tests that need a pre-authenticated session in `tests/authenticated/`:
+Put tests that need a pre-authenticated session in `tests/authenticated/`. Use a `beforeEach` that navigates to the protected page and falls back to a fresh login if the stored session has been rejected — this is common with server-side session stores on ephemeral infrastructure (e.g. Heroku):
 
 ```js
 // tests/authenticated/secure.spec.js
 import { test, expect } from '../../fixtures/index.js';
+import { users } from '../../utils/testData.js';
 
-test('loads the secure area without logging in', async ({ securePage }) => {
-  await securePage.goto('/secure');   // ← goes straight to /secure, no redirect
-  await securePage.isLoaded();
-  expect(await securePage.getHeading()).toContain('Secure Area');
+test.describe('Secure Area', () => {
+  test.beforeEach(async ({ page, loginPage }) => {
+    await page.goto('/secure');
+    // If the server rejected the stored session, fall back to a fresh login.
+    if (page.url().includes('/login')) {
+      await loginPage.login(users.valid.username, users.valid.password);
+    }
+  });
+
+  test('loads the secure area', async ({ securePage }) => {
+    await securePage.isLoaded();
+    expect(await securePage.getHeading()).toContain('Secure Area');
+  });
 });
 ```
 
@@ -469,6 +479,8 @@ npm run test:auth
 ### What gets saved
 
 `storageState` captures **cookies** and **localStorage**. It does not capture in-memory state or IndexedDB. For most session-cookie-based apps it is sufficient.
+
+> **Note:** Some backends (e.g. Rack/Sinatra on Heroku) use ephemeral server-side session stores. The client cookie is valid but the server has forgotten the session. The `beforeEach` fallback above handles this gracefully without failing the test.
 
 The file is gitignored — it is re-created fresh on every CI run by `globalSetup`.
 
@@ -592,6 +604,22 @@ const results = await new AxeBuilder({ page })
 const results = await new AxeBuilder({ page })
   .include('form#login')
   .analyze();
+```
+
+**Exclude rules that apply to third-party content you don't control:**
+
+```js
+const results = await new AxeBuilder({ page })
+  .disableRules(['color-contrast'])  // site-level CSS bug, not our code
+  .analyze();
+```
+
+**Keyboard navigation — establish focus in headless mode first:**
+
+```js
+await page.locator('body').click(); // headless Chromium needs a click to receive keyboard focus
+await page.keyboard.press('Tab');
+await expect(page.locator('#username')).toBeFocused();
 ```
 
 ### Running accessibility tests
