@@ -64,22 +64,22 @@ export default defineConfig({
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**', '**/api/**'],
     },
     {
       name: 'firefox',
       use: { ...devices['Desktop Firefox'] },
-      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**', '**/api/**'],
     },
     {
       name: 'webkit',
       use: { ...devices['Desktop Safari'] },
-      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**', '**/api/**'],
     },
     {
       name: 'mobile-chrome',
       use: { ...devices['Pixel 5'] },
-      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**'],
+      testIgnore: ['**/visual/**', '**/a11y/**', '**/authenticated/**', '**/api/**'],
     },
 
     // ── Authenticated project ────────────────────────────────────────────

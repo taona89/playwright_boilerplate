@@ -17,7 +17,7 @@ export class SecurePage extends BasePage {
   }
 
   async isLoaded() {
-    await this.waitForVisible(this.#logoutLink);
+    await this.waitForVisible(this.#logoutLink, 10_000);
   }
 
   /** Return the main heading text of the secure area. */

@@ -27,6 +27,7 @@ export default async function globalSetup() {
   await page.fill('#username', USERNAME);
   await page.fill('#password', PASSWORD);
   await page.click('button[type="submit"]');
+  await page.waitForURL('**/secure', { timeout: 15_000 });
   await page.waitForLoadState('networkidle');
 
   await context.storageState({ path: AUTH_FILE });
