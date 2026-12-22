@@ -80,10 +80,10 @@ export class LoginPage extends BasePage {
 
   // ── Queries ────────────────────────────────────────────────────────────────
 
-  /** Return the full text of the flash message banner. */
+  /** Return the text of the flash message banner, without its close button. */
   async getFlashMessage() {
     await this.waitForVisible(this.#flashMessage);
-    return this.getText(this.#flashMessage);
+    return (await this.getText(this.#flashMessage)).replace(/\s*×$/, '');
   }
 
   /** True if the green success banner is present. */
