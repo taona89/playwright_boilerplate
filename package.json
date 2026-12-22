@@ -2,6 +2,7 @@
   "name": "playwright-bdd-pom-boilerplate",
   "version": "1.1.0",
   "description": "Playwright boilerplate with POM, BDD, auth state, a11y, and network mocking",
+  "license": "MIT",
   "scripts": {
     "test":              "playwright test",
     "test:smoke":        "playwright test --grep @smoke --project=chromium",

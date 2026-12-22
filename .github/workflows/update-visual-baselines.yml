@@ -1,0 +1,41 @@
+name: Update visual baselines
+
+# Recreates the Linux baselines on the same kind of runner that compares against them,
+# then commits them to the branch the workflow was started on.
+on:
+  workflow_dispatch:
+  push: # TEMPORARY
+    branches: [fix/ci-licence-baselines] # TEMPORARY
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      - name: Recreate the baselines
+        run: npm run test:visual:update
+
+      - name: Check that a normal run passes against them
+        run: npm run test:visual
+
+      - name: Commit the baselines
+        run: |
+          git add snapshots
+          if git diff --cached --quiet; then echo "Baselines unchanged"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
+              commit -m "test: update Linux visual baselines"
+          git push
