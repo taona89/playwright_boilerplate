@@ -1,7 +1,7 @@
 // ai/trace.mjs
 // ---------------------------------------------------------------------------
-// Exact code tracing, no AI: which members a file has (methods, or keys of exported
-// objects), which members call which, and which tests reach them.
+// Exact code tracing, no AI: which members a file has (methods and selectors, or
+// keys of exported objects), which members call which, and which tests reach them.
 // ---------------------------------------------------------------------------
 
 import { readFileSync } from 'fs';
@@ -21,6 +21,7 @@ export function outline(file) {
     for (const [, name, body] of text.matchAll(/^ {2}(?:async |get )?(\w+)\([^\n]*\) \{\n([\s\S]*?)^ {2}\}/gm)) {
       if (name !== 'constructor') members[name] = body;
     }
+    for (const [, field, value] of text.matchAll(/^ {2}(#\w+)\s*=([^\n]*)$/gm)) members[field] = value;
     const from = cls[2] && text.match(new RegExp(`import \\{[^}]*\\b${cls[2]}\\b[^}]*\\} from '([^']+)'`));
     found = { kind: 'class', name: cls[1], parent: from ? path.posix.join(path.posix.dirname(file), from[1]) : undefined, members };
   } else {
@@ -46,7 +47,7 @@ function definedIn(file, method) {
 }
 
 /**
- * Adds every method that calls an altered one, however indirectly.
+ * Adds every method that uses an altered selector or calls an altered method, however indirectly.
  * `altered` maps 'file#member' to why it is altered.
  */
 export function spread(altered, classFiles) {
@@ -58,7 +59,11 @@ export function spread(altered, classFiles) {
         const id = `${file}#${method}`;
         if (all.has(id)) continue;
         const call = [...body.matchAll(/\bthis\.(\w+)\(/g)].map((m) => m[1]).find((m) => all.has(`${definedIn(file, m)}#${m}`));
-        if (call) {
+        const field = [...body.matchAll(/\bthis\.(#\w+)/g)].map((m) => m[1]).find((f) => all.has(`${file}#${f}`));
+        if (field) {
+          all.set(id, `${method}() uses ${field}`);
+          grew = true;
+        } else if (call) {
           all.set(id, `${method}() calls ${call}()`);
           grew = true;
         }
@@ -75,7 +80,8 @@ export function reaches(test, altered, fixtures) {
     if (file && altered.has(`${file}#${method}`)) return `Calls ${fixture}.${method}()${altered.get(`${file}#${method}`) === '' ? '' : `; ${altered.get(`${file}#${method}`)}`}`;
   }
   for (const id of altered.keys()) {
-    const [file, member] = id.split('#');
+    const file = id.slice(0, id.indexOf('#'));
+    const member = id.slice(file.length + 1);
     if (outline(file).kind === 'data' && test.files.includes(file) && new RegExp(`\\b${member.replace('.', '\\.')}\\b`).test(test.code)) return `Uses ${member}`;
   }
   return undefined;

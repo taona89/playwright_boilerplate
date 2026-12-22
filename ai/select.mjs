@@ -2,7 +2,7 @@
 // ---------------------------------------------------------------------------
 // Decides which tests a change needs:
 //   1. Rules rule out tests that use no changed file.
-//   2. The model reads the change and says which methods or values it alters.
+//   2. The model reads the change and says which methods, selectors or values it alters.
 //   3. Tracing finds the tests that reach those, directly or through other methods.
 //   4. Safety net: if the model fails, or sees no effect in a change to code, every
 //      candidate runs.
@@ -94,7 +94,7 @@ export async function select(tests, base, { useModel = true } = {}) {
     const changes = [];
     for (const file of sources) {
       const members = Object.keys(outline(file).members);
-      if (members.length === 0) throw new Error(`${file} has no methods or values to rule on`);
+      if (members.length === 0) throw new Error(`${file} has no methods, selectors or values to rule on`);
       const diff = git('diff', '-U3', base, '--', file);
       if (diff.length > 12_000) throw new Error(`the change to ${file} is too large to judge`);
       const answer = await whatChanged({ file, text: readFileSync(file, 'utf8'), diff, members });
