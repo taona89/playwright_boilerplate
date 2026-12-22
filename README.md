@@ -29,6 +29,7 @@
 20. [Adding a new BDD scenario](#20-adding-a-new-bdd-scenario)
 21. [CI / GitHub Actions and Azure DevOps](#21-ci--github-actions-and-azure-devops)
 22. [Environment variables](#22-environment-variables)
+23. [AI test selection](#23-ai-test-selection)
 
 ---
 
@@ -48,6 +49,7 @@
 | Self-healing | Custom `SelfHealer` | XPath suggestions on failure |
 | Reporting | HTML + JSON + Allure | Multi-format test reports |
 | CI | GitHub Actions | Automated test pipeline |
+| AI test selection | Local open model in Docker | Runs only the tests a change affects, with no API key |
 | Linting | ESLint + Prettier | Code quality and formatting |
 
 ---
@@ -82,7 +84,9 @@ playwright-boilerplate/
 │
 ├── .github/
 │   └── workflows/
-│       ├── playwright.yml       ← GitHub Actions CI pipeline
+│       ├── playwright.yml       ← Full suite, after each merge
+│       ├── ai-test-selection.yml ← Affected tests, on pull requests
+│       ├── ai-evals.yml         ← Checks the model that picks tests
 │       └── update-visual-baselines.yml ← Recreates the Linux baselines on demand
 │
 ├── features/                    ← BDD layer
@@ -123,6 +127,14 @@ playwright-boilerplate/
 │   ├── selfHealing.js           ← Opt-in selector analysis on failure
 │   └── apiSchemas.js            ← Lightweight schema assertion helpers
 │
+├── ai/                          ← AI test selection
+│   ├── run-affected.mjs         ← Picks the affected tests and runs them
+│   ├── select.mjs               ← The rules and the safety net
+│   ├── model.mjs                ← Asks the model what a change alters
+│   ├── trace.mjs                ← Finds the tests that reach it
+│   ├── catalogue.mjs            ← Lists every test and what it uses
+│   └── evals.mjs                ← Checks the picks against known answers
+│
 ├── docs/
 │   └── advanced-features.md     ← Deep dives: visual, performance, mocking, a11y
 │
@@ -131,6 +143,8 @@ playwright-boilerplate/
 │
 ├── playwright.config.js         ← Config for standard specs + all projects
 ├── playwright.bdd.config.js     ← Config for BDD specs
+├── Dockerfile                   ← Container for the tests
+├── compose.yaml                 ← The tests and the model, side by side
 ├── .env.example                 ← Environment variable template
 ├── .eslintrc.cjs                ← ESLint configuration
 ├── .prettierrc                  ← Prettier formatting rules
@@ -910,10 +924,10 @@ test('profile loads', async ({ profilePage }) => {
 ### GitHub Actions (`.github/workflows/playwright.yml`)
 
 The included workflow:
-- Runs on every push to `main`/`master` and on pull requests, unless only documents changed
+- Runs on every push to `main`/`master`, unless only documents changed. Pull requests run only the tests they affect: see [AI test selection](#23-ai-test-selection)
 - Installs Node 20 with npm caching
 - Runs lint → smoke tests → full suite → BDD tests → a11y tests
-- Runs visual regression tests on push to `main` only (not on PRs)
+- Runs visual regression tests in a job of their own
 - Uploads HTML reports for 30 days and traces for 7
 - Publishes the Allure results of each default-branch run to the `ci-results` branch
 
@@ -1002,6 +1016,57 @@ node --env-file=.env ./node_modules/.bin/playwright test
 ```
 
 Or install `dotenv` and import it in a global setup file.
+
+---
+
+## 23. AI test selection
+
+On a pull request, a free open model reads the change and only the tests it affects run. The model runs in Docker beside the tests, so there is no API key, no account and no cost per run. No code leaves the machine.
+
+### Try it
+
+You need Docker with about 20 GB of free disk space and 10 GB of memory for it. The first run downloads the model.
+
+```bash
+docker compose run --rm tests                                        # pick the affected tests and run them
+docker compose run --rm tests npm run test:affected -- --dry-run     # only show the picks
+docker compose run --rm tests npm test                               # run everything, no AI
+docker compose down                                                  # stop the model
+```
+
+By default it compares your work with `origin/master`. Set `BASE_REF` to compare with something else.
+
+### How it decides
+
+1. **Rules** rule out every test that uses no changed file. A change to the config, the packages or the shared fixtures runs everything.
+2. **The model** reads the change and names the methods, selectors or values it alters.
+3. **Tracing** follows those through the code to the tests that reach them. No AI here: `login()` calls `enterPassword()`, so a change to one reaches every test that logs in.
+4. **The safety net** runs every candidate if the model fails, or sees no effect in a change to code.
+
+The full suite runs after each merge, so a wrong pick cannot hide for long. The picks and the reasons are on the run page and in `reports/ai-selection.md`.
+
+### How good is it?
+
+`npm run test:ai` makes 12 known changes and compares the picks with the right answers. A missed test fails the run, because a skipped test that should have run is the costly mistake. On GitHub's standard machines, 22 December 2026:
+
+| Model | Affected tests found | Missed | Extra | Average time |
+| --- | --- | --- | --- | --- |
+| `gemma4:e4b` (default) | 77 of 77 | 0 | 20 | 37 s |
+| `qwen2.5-coder:7b` | 77 of 77 | 0 | 20 | 50 s |
+| `qwen3.5:4b` | 77 of 77 | 0 | 30 | 58 s |
+| `qwen3.5:9b` | 77 of 77 | 0 | 20 | 76 s |
+
+Twenty of each model's extras came from one case, a change to a comment. A rule now handles that case without asking the model.
+
+These are 12 changes to one small project, so expect misses on changes unlike them. That is what the safety net and the full suite are for.
+
+The first version asked the model about each test in turn. Every model missed some, and one change took up to 7 minutes. Asking one small question and tracing the rest in code fixed both.
+
+### When it is worth it
+
+It takes under a minute to pick, plus the time to start the containers. This demo suite runs in about two minutes, so here it proves the method and does not save time. The saving comes with suites that take far longer than the pick.
+
+It follows page objects, the API client and test data. It cannot see a change in the application itself, because this project tests a public site whose code is elsewhere. In a project that holds both, the same method would start from the application's files.
 
 ---
 

@@ -1,0 +1,45 @@
+name: Affected tests
+
+# On a pull request, a local AI model picks the tests the change affects and only those run.
+# The full suite still runs after the merge (playwright.yml), so a wrong pick cannot hide for long.
+# Everything runs in Docker. No API key or other secret is needed.
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affected-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  affected:
+    name: Pick and run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the change is compared with the target branch
+
+      - name: Pick the affected tests and run them
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          CI: 'true'
+        run: docker compose run --rm tests
+
+      - name: Show the picks on the run page
+        if: always()
+        run: cat reports/ai-selection.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: affected-tests
+          path: |
+            reports/
+            allure-results/
+          retention-days: 14

@@ -1,0 +1,37 @@
+# AI test selection with no API key: the model runs in a container next to the tests.
+#
+#   docker compose run --rm tests                            pick the affected tests and run them
+#   docker compose run --rm tests npm run test:affected -- --dry-run
+#   docker compose run --rm tests npm test                   run everything
+#   docker compose down                                      stop the model
+services:
+  model:
+    image: ollama/ollama:0.40.6
+    volumes:
+      - models:/root/.ollama # keeps the downloaded model between runs
+    healthcheck:
+      test: ['CMD', 'ollama', 'list']
+      interval: 3s
+      retries: 40
+
+  tests:
+    build: .
+    init: true
+    ipc: host # Chromium runs out of shared memory without it
+    depends_on:
+      model:
+        condition: service_healthy
+    environment:
+      OLLAMA_URL: http://model:11434
+      AI_MODEL: ${AI_MODEL:-gemma4:e4b}
+      AI_MAX_MISSED: ${AI_MAX_MISSED:-0}
+      BASE_REF: ${BASE_REF:-origin/master}
+      BASE_URL: ${BASE_URL:-https://the-internet.herokuapp.com}
+      CI: ${CI:-}
+      GITHUB_STEP_SUMMARY: ${SUMMARY_FILE:-}
+    volumes:
+      - .:/app
+      - /app/node_modules # the container's own packages, not the host's
+
+volumes:
+  models:
