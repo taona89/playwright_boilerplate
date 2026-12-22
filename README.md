@@ -82,7 +82,8 @@ playwright-boilerplate/
 │
 ├── .github/
 │   └── workflows/
-│       └── playwright.yml       ← GitHub Actions CI pipeline
+│       ├── playwright.yml       ← GitHub Actions CI pipeline
+│       └── update-visual-baselines.yml ← Recreates the Linux baselines on demand
 │
 ├── features/                    ← BDD layer
 │   ├── login.feature            ← Login scenarios (tagged @smoke / @regression)
@@ -909,11 +910,14 @@ test('profile loads', async ({ profilePage }) => {
 ### GitHub Actions (`.github/workflows/playwright.yml`)
 
 The included workflow:
-- Runs on every push to `main`/`master` and on pull requests
+- Runs on every push to `main`/`master` and on pull requests, unless only documents changed
 - Installs Node 20 with npm caching
 - Runs lint → smoke tests → full suite → BDD tests → a11y tests
 - Runs visual regression tests on push to `main` only (not on PRs)
-- Uploads HTML reports and trace artifacts for 30 days
+- Uploads HTML reports for 30 days and traces for 7
+- Publishes the Allure results of each default-branch run to the `ci-results` branch
+
+`.github/workflows/update-visual-baselines.yml` recreates the Linux screenshot baselines on demand.
 
 To use it: push to GitHub — the workflow starts automatically. Set repository variables (`BASE_URL`, `TEST_USERNAME`, `TEST_PASSWORD`) in **Settings → Secrets and variables → Variables** if your app isn't the default Heroku demo.
 
@@ -998,3 +1002,9 @@ node --env-file=.env ./node_modules/.bin/playwright test
 ```
 
 Or install `dotenv` and import it in a global setup file.
+
+---
+
+## License
+
+[MIT](LICENSE)
