@@ -1025,7 +1025,7 @@ On a pull request, a free open model reads the change and only the tests it affe
 
 ### Try it
 
-You need Docker with about 15 GB of free disk space, and 8 GB of memory for it. The first run downloads the model.
+You need Docker with about 20 GB of free disk space and 10 GB of memory for it. The first run downloads the model.
 
 ```bash
 docker compose run --rm tests                                        # pick the affected tests and run them
