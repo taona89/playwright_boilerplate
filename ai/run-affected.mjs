@@ -29,15 +29,12 @@ const headline = `${result.picks.length} of ${result.total} tests picked`;
 const summary = [
   `## ${headline}`,
   '',
-  result.mode === 'ai' && `Rules narrowed ${result.total} tests to ${result.candidates}. ${MODEL} read the change and picked from those, in ${seconds} seconds.`,
+  result.mode === 'ai' && `Rules narrowed ${result.total} tests to ${result.candidates}. ${MODEL} read the change in ${seconds} seconds, and tracing found the tests it reaches.`,
   result.mode === 'none' && 'The change touches no test code.',
-  result.change && `\n**What changed, as the model read it:** ${cell(result.change)}`,
+  ...(result.changes ?? []).map((c) => `\n**${c.file}:** ${cell(c.change)} Alters: ${c.altered.join(', ') || 'nothing'}.`),
   '',
   result.picks.length > 0 && '| Test | Picked by | Why |\n| --- | --- | --- |',
   ...result.picks.map((p) => `| ${cell(p.test.title)} | ${p.by} | ${cell(p.why)} |`),
-  '',
-  result.skipped?.length > 0 &&
-    `<details><summary>${result.skipped.length} candidates the model ruled out</summary>\n\n| Test | Why |\n| --- | --- |\n${result.skipped.map((s) => `| ${cell(s.test.title)} | ${cell(s.why)} |`).join('\n')}\n\n</details>`,
 ]
   .filter((l) => l !== false && l !== undefined)
   .join('\n');

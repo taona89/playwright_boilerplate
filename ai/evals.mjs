@@ -7,7 +7,7 @@
 //   AI_MODEL=... npm run test:ai   compare another model
 //
 // The right answer comes from the code, not the model: `reaches` matches the calls that
-// run the changed lines.
+// run the changed lines, and is written by hand for each case.
 // ---------------------------------------------------------------------------
 
 import { execFileSync } from 'child_process';
@@ -62,6 +62,41 @@ const cases = [
     reaches: /messages\.loginFailure\b/,
   },
   {
+    name: 'Shared helper in the base class',
+    file: 'pages/BasePage.js',
+    from: 'return (await this.page.locator(selector).textContent()).trim();',
+    to: 'return (await this.page.locator(selector).innerText()).trim();',
+    reaches: /(loginPage\.getFlashMessage|securePage\.(getHeading|getSubHeading))\b/,
+  },
+  {
+    name: 'Selector of the error banner',
+    file: 'pages/LoginPage.js',
+    from: `#errorAlert    = '#flash.error'`,
+    to: `#errorAlert    = '#flash.alert'`,
+    reaches: /loginPage\.isLoginFailed\b/,
+  },
+  {
+    name: 'Selector used by one step of login',
+    file: 'pages/LoginPage.js',
+    from: `#submitButton  = 'button[type="submit"]'`,
+    to: `#submitButton  = 'button.radius'`,
+    reaches: /loginPage\.(submit|login)\b/,
+  },
+  {
+    name: 'Guard removed from a method',
+    file: 'pages/CheckboxesPage.js',
+    from: 'if (await cb.isChecked()) await cb.uncheck();',
+    to: 'await cb.uncheck();',
+    reaches: /checkboxesPage\.uncheck\b/,
+  },
+  {
+    name: 'Shared credentials',
+    file: 'utils/testData.js',
+    from: "username: process.env.TEST_USERNAME || 'tomsmith',",
+    to: "username: process.env.TEST_USERNAME || 'tom.smith',",
+    reaches: /users\.valid\b/,
+  },
+  {
     name: 'Comment only',
     file: 'pages/LoginPage.js',
     from: '/** Click the login submit button. */',
@@ -77,7 +112,7 @@ if (execFileSync('git', ['diff', '--name-only', 'HEAD'], { encoding: 'utf8' }).t
 const tests = catalogue();
 const rows = [];
 const misses = [];
-const totals = { right: 0, missed: 0, extra: 0, candidates: 0, picked: 0 };
+const totals = { net: 0, right: 0, missed: 0, extra: 0, candidates: 0, picked: 0 };
 
 for (const c of cases) {
   const original = readFileSync(c.file, 'utf8');
@@ -90,26 +125,28 @@ for (const c of cases) {
   } finally {
     writeFileSync(c.file, original);
   }
-  if (result.mode !== 'ai') throw new Error(`"${c.name}" was not decided by the model (${result.mode})`);
+  // The safety net misses nothing, but it means the model did not do its job
+  const net = result.mode !== 'ai';
   const picked = new Set(result.picks.map((p) => p.test.key));
   const expected = tests.filter((t) => t.files.includes(c.file) && c.reaches.test(t.code));
   const missed = expected.filter((t) => !picked.has(t.key));
   const right = expected.length - missed.length;
   const extra = picked.size - right;
+  totals.net += net ? 1 : 0;
   totals.right += right;
   totals.missed += missed.length;
   totals.extra += extra;
   totals.candidates += result.candidates;
   totals.picked += picked.size;
-  misses.push(...missed.map((t) => `${c.name}: ${t.title} (${result.skipped.find((s) => s.test.key === t.key)?.why})`));
-  rows.push(`| ${c.name} | ${result.candidates} | ${expected.length} | ${picked.size} | ${missed.length} | ${extra} | ${Math.round((Date.now() - started) / 1000)} s |`);
+  misses.push(...missed.map((t) => `${c.name}: ${t.title}`));
+  rows.push(`| ${c.name}${net ? ' (safety net)' : ''} | ${result.candidates} | ${expected.length} | ${picked.size} | ${missed.length} | ${extra} | ${Math.round((Date.now() - started) / 1000)} s |`);
   console.warn(rows.at(-1));
 }
 
 const summary = [
-  `## ${MODEL}: ${totals.missed} missed, ${totals.extra} extra`,
+  `## ${MODEL}: ${totals.missed} missed, ${totals.extra} extra, ${totals.net} fell back to the safety net`,
   '',
-  `Found ${totals.right} of ${totals.right + totals.missed} affected tests, and ran ${totals.picked} of ${totals.candidates} candidates.`,
+  `Found ${totals.right} of ${totals.right + totals.missed} affected tests, and ran ${totals.picked} of ${totals.candidates} candidates across ${cases.length} changes.`,
   '',
   '| Change | Candidates | Affected | Picked | Missed | Extra | Time |',
   '| --- | --- | --- | --- | --- | --- | --- |',

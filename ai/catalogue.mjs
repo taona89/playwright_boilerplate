@@ -27,8 +27,8 @@ function imports(file, seen = new Set()) {
   return seen;
 }
 
-/** { loginPage: 'pages/LoginPage.js', ... } read from fixtures/index.js */
-function pageFixtures() {
+/** { loginPage: 'pages/LoginPage.js', ... } read from fixtures/index.js, plus the API client */
+export function pageFixtures() {
   const source = read(FIXTURES);
   const files = Object.fromEntries(
     [...source.matchAll(/import\s*\{\s*(\w+)\s*\}\s*from\s*'(\.[^']+)'/g)].map(([, name, target]) => [
@@ -36,12 +36,13 @@ function pageFixtures() {
       posix(path.join(path.dirname(FIXTURES), target)),
     ]),
   );
-  return Object.fromEntries(
+  const pages = Object.fromEntries(
     [...source.matchAll(/(\w+): async \(\{ page \}, use\) => \{\s*await use\(new (\w+)\(/g)].map(([, fixture, cls]) => [
       fixture,
       files[cls],
     ]),
   );
+  return { ...pages, apiClient: 'fixtures/apiClient.js' };
 }
 
 /** The statement that starts on a line (1-based), up to the line that closes it at the same indent. */

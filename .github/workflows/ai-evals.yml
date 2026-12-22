@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ['qwen2.5-coder:7b', 'qwen3.5:4b', 'gemma4:e4b']
+        model: ['qwen2.5-coder:7b', 'qwen3.5:4b', 'qwen3.5:9b', 'gemma4:e4b']
     steps:
       - uses: actions/checkout@v4
       - name: Evaluate

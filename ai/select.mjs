@@ -1,19 +1,26 @@
 // ai/select.mjs
 // ---------------------------------------------------------------------------
 // Decides which tests a change needs:
-//   1. Rules rule out tests that do not use any changed file.
-//   2. The model reads the change and the remaining tests, and rules out more.
-//   3. Safety net: anything the model gives no usable verdict on runs.
+//   1. Rules rule out tests that use no changed file.
+//   2. The model reads the change and says which methods or values it alters.
+//   3. Tracing finds the tests that reach those, directly or through other methods.
+//   4. Safety net: if the model fails, or sees no effect in a change to code, every
+//      candidate runs.
 // ---------------------------------------------------------------------------
 
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
-import { judge, prepareModel } from './model.mjs';
+import { pageFixtures } from './catalogue.mjs';
+import { prepareModel, whatChanged } from './model.mjs';
+import { forget, outline, reaches, spread } from './trace.mjs';
 
 // A change here can alter any test, so everything runs and the model is not asked.
 const RUN_ALL = [/^fixtures\/index\.js$/, /^playwright.*\.config\.js$/, /^package(-lock)?\.json$/, /^tests\/global-setup\.js$/, /^utils\/selfHealing\.js$/];
 // A change here alters no test.
 const IGNORE = [/\.md$/, /^docs\//, /^ai\//, /^\.github\//, /^LICENSE$/, /^\.env\.example$/, /^\.gitignore$/, /^\.dockerignore$/, /^Dockerfile$/, /^compose\.yaml$/, /^\.prettierrc$/, /^\.eslintrc\.cjs$/];
+
+// Files whose members the model rules on. A change to any other test file runs its candidates.
+const TRACED = /^(pages|fixtures|utils)\//;
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64e6 });
 const matches = (list, file) => list.some((re) => re.test(file));
@@ -35,7 +42,13 @@ function changedLines(base) {
   return lines;
 }
 
+/** True when a file's diff changes more than comments and blank lines. */
+function changesCode(diff) {
+  return diff.split('\n').some((l) => /^[+-](?![+-]{2} )/.test(l) && !/^[+-]\s*(\/\/|\/\*|\*|$)/.test(l));
+}
+
 export async function select(tests, base, { useModel = true } = {}) {
+  forget();
   const changed = git('diff', '--name-only', base).split('\n').filter(Boolean);
   const relevant = changed.filter((f) => !matches(IGNORE, f));
   const result = (mode, picks, extra = {}) => ({ mode, changed, total: tests.length, candidates: picks.length, picks, ...extra });
@@ -63,30 +76,42 @@ export async function select(tests, base, { useModel = true } = {}) {
     else if (test.files.some((f) => relevant.includes(f))) open.push(test);
   }
   const candidates = picks.length + open.length;
+  const runRest = (why, by = 'safety net') => open.filter((t) => !picks.some((p) => p.test === t)).map((test) => ({ test, why, by }));
   if (open.length === 0) return result('rules', picks, { candidates });
+  if (!useModel) return result('rules', [...picks, ...runRest('Uses a changed file', 'rule')], { candidates });
 
-  const runOpen = (why) => open.map((test) => ({ test, why, by: 'safety net' }));
-  if (!useModel) return result('rules', [...picks, ...runOpen('Uses a changed file')], { candidates });
+  const sources = relevant.filter((f) => TRACED.test(f) && existsSync(f));
+  // Specs, features and steps: every candidate that uses the file runs
+  for (const test of open) {
+    const file = test.files.find((f) => relevant.includes(f) && !sources.includes(f));
+    if (file) picks.push({ test, why: `Uses ${file}`, by: 'rule' });
+  }
+  if (sources.length === 0) return result('rules', picks, { candidates });
 
   try {
     await prepareModel();
-    const answer = await judge({
-      diff: git('diff', '-U3', base, '--', ...relevant.filter((f) => !f.endsWith('.png'))).slice(0, 12_000),
-      sources: relevant
-        .filter((f) => /^(pages|fixtures|utils)\//.test(f) && existsSync(f))
-        .map((file) => ({ file, text: readFileSync(file, 'utf8').slice(0, 8_000) })),
-      tests: open,
-    });
-    const skipped = [];
-    for (const test of open) {
-      const v = answer.verdicts.get(test.key);
-      if (!v) picks.push({ test, why: 'The model gave no usable answer', by: 'safety net' });
-      else if (v.affected) picks.push({ test, why: v.why, by: 'AI' });
-      else skipped.push({ test, why: v.why });
+    const altered = new Map();
+    const changes = [];
+    for (const file of sources) {
+      const members = Object.keys(outline(file).members);
+      if (members.length === 0) throw new Error(`${file} has no methods or values to rule on`);
+      const diff = git('diff', '-U3', base, '--', file);
+      if (diff.length > 12_000) throw new Error(`the change to ${file} is too large to judge`);
+      const answer = await whatChanged({ file, text: readFileSync(file, 'utf8'), diff, members });
+      if (answer.altered.length === 0 && changesCode(diff)) throw new Error(`the model saw no effect in a change to the code of ${file}`);
+      answer.altered.forEach((m) => altered.set(`${file}#${m}`, ''));
+      changes.push({ file, ...answer });
     }
-    return result('ai', picks, { candidates, skipped, change: answer.change });
+    const fixtures = pageFixtures();
+    const classes = [...new Set(tests.flatMap((t) => t.files))].filter((f) => TRACED.test(f) && outline(f).kind === 'class');
+    const reachable = spread(altered, classes);
+    for (const test of open.filter((t) => !picks.some((p) => p.test === t))) {
+      const why = reaches(test, reachable, fixtures);
+      if (why) picks.push({ test, why, by: 'AI' });
+    }
+    return result('ai', picks, { candidates, changes });
   } catch (error) {
-    console.warn(`The model is unavailable, so every candidate runs: ${error.message}`);
-    return result('rules', [...picks, ...runOpen('The model was unavailable')], { candidates });
+    console.warn(`Every candidate runs, because ${error.message}`);
+    return result('safety net', [...picks, ...runRest(`Safety net: ${error.message}`)], { candidates });
   }
 }
