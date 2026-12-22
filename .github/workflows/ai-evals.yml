@@ -1,0 +1,36 @@
+name: AI evaluation
+
+# Checks the model that picks tests: known changes in, right answers compared.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ai-test-selection] # TEMPORARY
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen2.5-coder:7b', 'qwen3.5:4b', 'gemma4:e4b']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Evaluate
+        env:
+          AI_MODEL: ${{ matrix.model }}
+          SUMMARY_FILE: /app/reports/summary.md
+        run: |
+          mkdir -p reports
+          docker compose run --rm tests npm run test:ai
+      - name: Add the result to the run page
+        if: always()
+        run: cat reports/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Show the disk and model
+        if: always()
+        run: |
+          docker compose exec -T model ollama list || true
+          docker images; df -h /

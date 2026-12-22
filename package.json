@@ -13,6 +13,8 @@
     "test:visual:update":"playwright test --project=visual-chromium --update-snapshots",
     "test:bdd":          "bddgen --config playwright.bdd.config.js && playwright test --config=playwright.bdd.config.js",
     "test:bdd:smoke":    "bddgen --config playwright.bdd.config.js && playwright test --config=playwright.bdd.config.js --grep @smoke",
+    "test:affected":     "node ai/run-affected.mjs",
+    "test:ai":           "node ai/evals.mjs",
     "test:headed":       "playwright test --headed",
     "test:ui":           "playwright test --ui",
     "test:api":          "playwright test --project=api",
