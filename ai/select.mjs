@@ -44,7 +44,7 @@ function changedLines(base) {
 
 /** True when a file's diff changes more than comments and blank lines. */
 function changesCode(diff) {
-  return diff.split('\n').some((l) => /^[+-](?![+-]{2} )/.test(l) && !/^[+-]\s*(\/\/|\/\*|\*|$)/.test(l));
+  return diff.split('\n').some((l) => /^[+-](?![+-]{2} )/.test(l) && !/^[+-]\s*(\/\/|\/\*|\*( |\/|$)|$)/.test(l));
 }
 
 export async function select(tests, base, { useModel = true } = {}) {
@@ -89,16 +89,20 @@ export async function select(tests, base, { useModel = true } = {}) {
   if (sources.length === 0) return result('rules', picks, { candidates });
 
   try {
-    await prepareModel();
+    if (sources.some((f) => changesCode(git('diff', base, '--', f)))) await prepareModel();
     const altered = new Map();
     const changes = [];
     for (const file of sources) {
       const members = Object.keys(outline(file).members);
       if (members.length === 0) throw new Error(`${file} has no methods, selectors or values to rule on`);
       const diff = git('diff', '-U3', base, '--', file);
+      if (!changesCode(diff)) {
+        changes.push({ file, change: 'Only comments or blank lines changed.', altered: [] });
+        continue;
+      }
       if (diff.length > 12_000) throw new Error(`the change to ${file} is too large to judge`);
       const answer = await whatChanged({ file, text: readFileSync(file, 'utf8'), diff, members });
-      if (answer.altered.length === 0 && changesCode(diff)) throw new Error(`the model saw no effect in a change to the code of ${file}`);
+      if (answer.altered.length === 0) throw new Error(`the model saw no effect in a change to the code of ${file}`);
       answer.altered.forEach((m) => altered.set(`${file}#${m}`, ''));
       changes.push({ file, ...answer });
     }
