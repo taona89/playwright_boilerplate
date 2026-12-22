@@ -1,16 +1,22 @@
 name: Playwright Tests
 
+# Any change to the tests or the code they use starts a run. Changes to documents alone do not.
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
   pull_request:
     branches: [main, master]
+    paths-ignore: ['**.md', 'docs/**', LICENSE]
 
 jobs:
   test:
     name: Playwright Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write # for the ci-results branch
 
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +30,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Lint
         run: npm run lint
@@ -51,6 +57,22 @@ jobs:
         env:
           CI: true
 
+      # Only the default branch publishes, for the portfolio site to read.
+      - name: Publish the Allure results to the ci-results branch
+        if: always() && github.ref_name == github.event.repository.default_branch && hashFiles('allure-results/*-result.json') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          cp -R allure-results "$RUNNER_TEMP/results/"
+          cd "$RUNNER_TEMP/results"
+          echo "Run $GITHUB_RUN_ID of $GITHUB_SHA" > RUN.txt
+          git init -q -b ci-results
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Run $GITHUB_RUN_ID"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-results
+
       - name: Upload Playwright HTML report
         uses: actions/upload-artifact@v4
         if: always()
@@ -69,7 +91,7 @@ jobs:
 
   visual:
     name: Visual Regression Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Only run visuals on push to main — PRs run smoke + regression only
     if: github.event_name == 'push'
