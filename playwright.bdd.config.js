@@ -36,6 +36,7 @@ export default defineConfig({
   reporter: [
     ['list'],
     ['html', { outputFolder: 'reports/bdd-html', open: 'never' }],
+    ['allure-playwright', { resultsDir: 'allure-results' }],
   ],
 
   use: {

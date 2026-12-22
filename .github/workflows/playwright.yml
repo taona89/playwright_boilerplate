@@ -11,6 +11,8 @@ jobs:
     name: Playwright Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write # for the ci-results branch
 
     steps:
       - uses: actions/checkout@v4
@@ -50,6 +52,22 @@ jobs:
         run: npm run test:a11y
         env:
           CI: true
+
+      # Only the default branch publishes, for the portfolio site to read.
+      - name: Publish the Allure results to the ci-results branch
+        if: always() && github.ref_name == github.event.repository.default_branch && hashFiles('allure-results/*-result.json') != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          cp -R allure-results "$RUNNER_TEMP/results/"
+          cd "$RUNNER_TEMP/results"
+          echo "Run $GITHUB_RUN_ID of $GITHUB_SHA" > RUN.txt
+          git init -q -b ci-results
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Run $GITHUB_RUN_ID"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-results
 
       - name: Upload Playwright HTML report
         uses: actions/upload-artifact@v4
